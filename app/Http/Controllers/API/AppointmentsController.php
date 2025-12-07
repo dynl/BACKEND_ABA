@@ -8,6 +8,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Facades\DB;
 use Exception;
+use Carbon\Carbon;
 
 class AppointmentsController extends Controller
 {
@@ -50,6 +51,7 @@ class AppointmentsController extends Controller
 
     /**
      * POST /api/appointments
+     * Updated: Books 1st Dose ONLY and suggests date for 2nd Dose.
      */
     public function store(Request $request)
     {
@@ -58,26 +60,36 @@ class AppointmentsController extends Controller
             'age'         => 'required|integer',
             'sex'         => 'required|string',
             'animal_type' => 'required|string',
-            'date'        => 'required|date|after:today',
+            'date'        => 'required|date|after_or_equal:today',
             'time'        => 'required',
             'purpose'     => 'required|string',
+            'guardian'    => 'nullable|string',
         ]);
 
         if ($validator->fails()) {
             return response()->json(['success' => false, 'errors' => $validator->errors()], 422);
         }
 
-        // Check Stock
+        // 1. Check Stock/Holiday for THIS appointment only
         $error = $this->checkStockAvailability($request->date);
         if ($error) return $error;
+
+        // 2. Calculate the Suggested Date (Day 0 + 3 Days)
+        // We do this just for the message, we don't book it yet.
+        $suggestedDate = null;
+        if ($request->purpose === '1st Dose') {
+            $suggestedDate = date('Y-m-d', strtotime($request->date . ' +3 days'));
+        }
 
         try {
             $result = DB::transaction(function () use ($request) {
                 $userId = $request->user() ? $request->user()->id : null;
                 $userEmail = $request->user() ? $request->user()->email : 'N/A';
 
+                // Only create the single appointment requested
                 return Appointment::create([
                     'user_id'      => $userId,
+                    'guardian'     => $request->guardian,
                     'name'         => $request->name,
                     'age'          => $request->age,
                     'sex'          => $request->sex,
@@ -91,7 +103,13 @@ class AppointmentsController extends Controller
                 ]);
             });
 
-            return response()->json(['success' => true, 'message' => 'Booking Successful', 'data' => $result], 201);
+            // 3. Create the Success Message
+            $msg = 'Booking Successful!';
+            if ($suggestedDate) {
+                $msg .= " Please remember to book your 2nd dose for $suggestedDate.";
+            }
+
+            return response()->json(['success' => true, 'message' => $msg, 'data' => $result], 201);
         } catch (Exception $e) {
             return response()->json(['success' => false, 'error' => $e->getMessage()], 500);
         }
@@ -99,7 +117,6 @@ class AppointmentsController extends Controller
 
     /**
      * PUT /api/appointments/{id}
-     * Update an existing appointment.
      */
     public function update(Request $request, $id)
     {
@@ -109,19 +126,18 @@ class AppointmentsController extends Controller
             return response()->json(['success' => false, 'message' => 'Appointment not found'], 404);
         }
 
-        // Validate
         $validator = Validator::make($request->all(), [
             'name'        => 'sometimes|string',
             'age'         => 'sometimes|integer',
-            'date'        => 'sometimes|date|after:today',
-            // Add other fields as needed
+            'date'        => 'sometimes|date|after_or_equal:today',
+            'guardian'    => 'nullable|string',
         ]);
 
         if ($validator->fails()) {
             return response()->json(['success' => false, 'errors' => $validator->errors()], 422);
         }
 
-        // If Date is changing, we must check stock for the NEW date
+        // Check stock if date changed
         if ($request->has('date') && $request->date != $appointment->date) {
             $error = $this->checkStockAvailability($request->date);
             if ($error) return $error;
@@ -137,7 +153,6 @@ class AppointmentsController extends Controller
 
     /**
      * DELETE /api/appointments/{id}
-     * Cancel (Delete) an appointment.
      */
     public function destroy($id)
     {
@@ -148,12 +163,7 @@ class AppointmentsController extends Controller
         }
 
         try {
-            // Option A: Hard Delete (Remove from DB)
             $appointment->delete();
-
-            // Option B: Soft Delete (Mark as cancelled) - Uncomment if you prefer this
-            // $appointment->update(['status' => 'Cancelled']);
-
             return response()->json(['success' => true, 'message' => 'Appointment Cancelled'], 200);
         } catch (Exception $e) {
             return response()->json(['success' => false, 'error' => $e->getMessage()], 500);
@@ -161,24 +171,43 @@ class AppointmentsController extends Controller
     }
 
     /**
-     * Helper to check stock
+     * Helper to check stock AND holidays
      */
     private function checkStockAvailability($date)
     {
-        $limit = DB::table('vaccine_stocks')->where('date', $date)->value('quantity') ?? 0;
-
-        if ($limit <= 0) {
-            return response()->json(['success' => false, 'message' => 'No vaccine stock available for this date.'], 409);
+        // 1. Check Holiday FIRST
+        // FIXED: Using $date variable directly
+        $isHoliday = DB::table('holidays')->where('date', $date)->exists();
+        if ($isHoliday) {
+            return response()->json([
+                'success' => false,
+                'message' => 'The clinic is closed on this holiday.'
+            ], 409);
         }
 
+        // 2. Check Stock Limit
+        $limit = DB::table('vaccine_stocks')->where('date', $date)->value('quantity');
+
+        // If no stock is defined in the DB, assume 0 (No slots)
+        if ($limit === null || $limit <= 0) {
+            return response()->json([
+                'success' => false,
+                'message' => "No vaccine schedule/stock available for $date."
+            ], 409);
+        }
+
+        // 3. Check how many people already booked
         $currentBookings = Appointment::where('date', $date)
             ->where('status', '!=', 'cancelled')
             ->count();
 
         if ($currentBookings >= $limit) {
-            return response()->json(['success' => false, 'message' => "Fully booked! All $limit slots are taken."], 409);
+            return response()->json([
+                'success' => false,
+                'message' => "Fully booked for $date! All $limit slots are taken."
+            ], 409);
         }
 
-        return null; // No error
+        return null; // Available
     }
 }

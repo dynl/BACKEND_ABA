@@ -21,8 +21,14 @@ Route::get('/avatars/{filename}', [ProfileController::class, 'getAvatar']);
 Route::post('/vaccines/stock', [VaccineStockController::class, 'store']);
 Route::get('/vaccines/stock', [VaccineStockController::class, 'index']);
 
-// --- Protected Routes (Need Login) ---
+use App\Http\Controllers\API\HolidayController;
+
+// Inside the protected middleware group:
 Route::middleware('auth:sanctum')->group(function () {
+    Route::post('/holidays', [HolidayController::class, 'declareHoliday']);
+    // Inside protected routes
+    Route::get('/holidays', [HolidayController::class, 'index']);
+    // --- Protected Routes (Need Login) ---
     Route::get('/user', [ProfileController::class, 'user']);
     Route::post('/user/avatar', [ProfileController::class, 'updateAvatar']);
 
