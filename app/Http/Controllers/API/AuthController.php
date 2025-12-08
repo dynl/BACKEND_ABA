@@ -10,6 +10,7 @@ use Illuminate\Support\Facades\Hash;
 use Illuminate\Validation\ValidationException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Validation\Rules\Password; // <--- ADDED IMPORT
 
 class AuthController extends Controller
 {
@@ -17,14 +18,22 @@ class AuthController extends Controller
     public function register(Request $request)
     {
         $request->validate([
-            'name' => 'required|string|max:255', // Validate the Name
+            'name' => 'required|string|max:255',
             'email' => 'required|string|email|max:255|unique:users',
-            'password' => 'required|string|min:8|confirmed',
             'contact_number' => 'nullable|string|max:20',
+
+            // --- SECURITY UPDATE: Strong Password Rules ---
+            'password' => [
+                'required',
+                'confirmed', // Checks password_confirmation
+                Password::min(8)
+                    ->numbers() // Require at least one number
+                    ->symbols() // Require at least one special character
+            ],
         ]);
 
         $user = User::create([
-            'name' => $request->name, // Use the name from Flutter!
+            'name' => $request->name,
             'email' => $request->email,
             'password' => Hash::make($request->password),
             'contact_number' => $request->contact_number,
