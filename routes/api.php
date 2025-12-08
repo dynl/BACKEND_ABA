@@ -7,6 +7,8 @@ use App\Http\Controllers\API\ProfileController;
 use App\Http\Controllers\API\RecommendationController;
 use App\Http\Controllers\API\VaccineStockController;
 use App\Http\Controllers\API\AuthController;
+use App\Http\Controllers\API\HolidayController;
+use App\Http\Controllers\Api\NotificationController;
 
 // --- Public Routes ---
 Route::post('/register', [AuthController::class, 'register']);
@@ -21,13 +23,16 @@ Route::get('/avatars/{filename}', [ProfileController::class, 'getAvatar']);
 Route::post('/vaccines/stock', [VaccineStockController::class, 'store']);
 Route::get('/vaccines/stock', [VaccineStockController::class, 'index']);
 
-use App\Http\Controllers\API\HolidayController;
+
 
 // Inside the protected middleware group:
 Route::middleware('auth:sanctum')->group(function () {
     Route::post('/holidays', [HolidayController::class, 'declareHoliday']);
+    Route::get('/notifications', [NotificationController::class, 'index']);
+    Route::post('/notifications/{id}/read', [NotificationController::class, 'markAsRead']);
     // Inside protected routes
     Route::get('/holidays', [HolidayController::class, 'index']);
+
     // --- Protected Routes (Need Login) ---
     Route::get('/user', [ProfileController::class, 'user']);
     Route::post('/user/avatar', [ProfileController::class, 'updateAvatar']);
